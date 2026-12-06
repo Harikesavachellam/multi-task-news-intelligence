@@ -1,0 +1,50 @@
+# Repository-root ignore rules.
+# news-intelligence-app/ has its own .gitignore for app-specific paths.
+
+# --- model artifacts -------------------------------------------------------
+# These live in S3 (spec 7.2), never in git. The BiLSTM checkpoint alone is
+# 352 MB, which is past GitHub's 100 MB per-file hard limit.
+news-intelligence-app/artifacts/
+outputs/models/
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.joblib
+*.pkl
+
+# --- data ------------------------------------------------------------------
+news_dataset*.csv
+*.zip
+outputs/splits/
+outputs/ner_silver/
+*.parquet
+
+# --- generated reports and figures -----------------------------------------
+# Deliberately NOT ignored: outputs/eda/*.png and outputs/reports/*.
+# They are small, they are the evidence behind the report, and a reviewer
+# should be able to see them without re-running the pipeline.
+outputs/**/*.tmp
+
+# --- secrets ---------------------------------------------------------------
+.env
+*.pem
+.streamlit/secrets.toml
+
+# --- local database --------------------------------------------------------
+inference_logs.db
+*.sqlite3
+
+# --- python ----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+.pytest_cache/
+
+# --- editors ---------------------------------------------------------------
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

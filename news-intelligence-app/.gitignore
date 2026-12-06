@@ -1,0 +1,34 @@
+# Model artifacts -- these live in S3 or Google Drive, never in git
+artifacts/
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.joblib
+*.pkl
+
+# Datasets
+*.parquet
+*.csv
+*.tsv
+
+# Local inference log (SQLite fallback)
+inference_logs.db
+
+# Secrets
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Streamlit
+.streamlit/secrets.toml
+
+# OS
+Thumbs.db
+desktop.ini
+.DS_Store

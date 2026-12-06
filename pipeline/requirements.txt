@@ -1,0 +1,36 @@
+# Training and research dependencies (pipeline/ only).
+#
+# The app has its own, shorter list in
+# news-intelligence-app/requirements.txt. Install that one on the EC2 box;
+# install this one on the machine that trains.
+#
+#   pip install -r pipeline/requirements.txt
+
+# --- always needed ---
+pandas>=2.0
+numpy>=1.24,<2.1
+scikit-learn==1.6.1      # pinned: the saved .joblib pipelines were fitted
+                         # with 1.6.1 and load with a version warning and
+                         # possibly different results under another minor
+joblib>=1.3
+matplotlib>=3.7
+pyarrow>=14.0            # parquet splits; CSV fallback if absent
+
+# --- Word2Vec feature representation ---
+gensim>=4.3
+
+# --- silver NER labels ---
+spacy>=3.7,<4.0
+# then: python -m spacy download en_core_web_sm
+
+# --- deep models and transformers ---
+# On CPU install torch first from the CPU index to avoid ~2 GB of CUDA:
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+torch>=2.1
+transformers>=4.38
+datasets>=2.16
+accelerate>=0.26
+sentencepiece>=0.1.99    # T5 tokenizer
+
+# --- evaluation ---
+seqeval>=1.2             # entity-level F1 (metrics.py has a fallback)

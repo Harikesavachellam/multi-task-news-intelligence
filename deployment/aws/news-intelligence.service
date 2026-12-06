@@ -1,0 +1,56 @@
+# systemd unit for the Streamlit app (spec section 7.3).
+#
+# Install:
+#   sudo install -m 644 deployment/aws/news-intelligence.service \
+#        /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now news-intelligence
+#
+# Why a unit rather than `streamlit run` in a terminal: the app must come
+# back after a reboot and after a crash, and its logs must go somewhere a
+# person can find them. Running it inside tmux satisfies none of that.
+
+[Unit]
+Description=Multi-Task News Intelligence System (Streamlit)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/news-intelligence/news-intelligence-app
+
+# Secrets live in a chmod 600 file owned by root, not in this unit --
+# unit files are world readable.
+EnvironmentFile=/etc/news-intelligence.env
+
+# Bind to loopback only. nginx is the only thing that should reach the
+# Streamlit port; exposing 8501 publicly would bypass the proxy, its
+# timeouts and any TLS termination.
+ExecStart=/home/ubuntu/news-intelligence/.venv/bin/streamlit run app.py \
+    --server.address 127.0.0.1 \
+    --server.port 8501 \
+    --server.headless true \
+    --browser.gatherUsageStats false
+
+Restart=always
+RestartSec=5
+
+# A first request can pull several hundred MB of model artifacts from S3,
+# so the default 90-second start timeout is too short.
+TimeoutStartSec=300
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=news-intelligence
+
+# Hardening. The app reads models and writes nothing outside its own tree,
+# so most of the filesystem can be made invisible to it.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/home/ubuntu/news-intelligence
+
+[Install]
+WantedBy=multi-user.target

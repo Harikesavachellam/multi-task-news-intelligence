@@ -1,0 +1,584 @@
+{
+  "rows_analysed": 97223,
+  "cleaning": {
+    "rows_in": 113762,
+    "dropped_missing_category": 0,
+    "dropped_short_body": 14437,
+    "dropped_short_headline": 6,
+    "dropped_duplicate_body": 2096,
+    "rows_out": 97223
+  },
+  "classification": {
+    "category_counts": {
+      "sports": 26580,
+      "news": 23890,
+      "finance": 10058,
+      "lifestyle": 6491,
+      "autos": 4944,
+      "travel": 4827,
+      "foodanddrink": 4443,
+      "health": 3518,
+      "tv": 3087,
+      "weather": 2803,
+      "music": 2079,
+      "movies": 1589,
+      "video": 1400,
+      "entertainment": 1334,
+      "kids": 177,
+      "europe": 2,
+      "adexperience": 1
+    },
+    "n_categories": 17,
+    "imbalance_ratio": 26580.0,
+    "word_count_by_category": {
+      "entertainment": {
+        "mean": 984.1,
+        "median": 465.0
+      },
+      "health": {
+        "mean": 966.3,
+        "median": 693.0
+      },
+      "lifestyle": {
+        "mean": 819.3,
+        "median": 550.0
+      },
+      "finance": {
+        "mean": 801.1,
+        "median": 628.0
+      },
+      "foodanddrink": {
+        "mean": 797.5,
+        "median": 503.0
+      },
+      "autos": {
+        "mean": 766.7,
+        "median": 409.0
+      },
+      "travel": {
+        "mean": 740.1,
+        "median": 453.0
+      },
+      "movies": {
+        "mean": 691.8,
+        "median": 423.0
+      },
+      "sports": {
+        "mean": 562.8,
+        "median": 425.0
+      },
+      "music": {
+        "mean": 537.4,
+        "median": 363.0
+      },
+      "kids": {
+        "mean": 536.8,
+        "median": 431.0
+      },
+      "adexperience": {
+        "mean": 533.0,
+        "median": 533.0
+      },
+      "tv": {
+        "mean": 531.6,
+        "median": 378.0
+      },
+      "news": {
+        "mean": 519.4,
+        "median": 381.0
+      },
+      "europe": {
+        "mean": 473.0,
+        "median": 473.0
+      },
+      "weather": {
+        "mean": 381.5,
+        "median": 259.0
+      },
+      "video": {
+        "mean": 62.6,
+        "median": 45.0
+      }
+    },
+    "word_count_overall": {
+      "mean": 632.3,
+      "median": 438.0,
+      "p95": 1790.0,
+      "max": 36686
+    },
+    "top_tfidf_terms": {
+      "adexperience": [
+        "bing",
+        "cabinets",
+        "kitchen",
+        "benjamin",
+        "painted",
+        "moore",
+        "farmhouse",
+        "paint",
+        "walls",
+        "collectibles"
+      ],
+      "autos": [
+        "car",
+        "engine",
+        "rear",
+        "vehicle",
+        "wheel",
+        "cars",
+        "autos",
+        "front",
+        "ford",
+        "drive"
+      ],
+      "entertainment": [
+        "game",
+        "new",
+        "like",
+        "one",
+        "star",
+        "will",
+        "time",
+        "love",
+        "first",
+        "year"
+      ],
+      "europe": [
+        "enclosure",
+        "planning",
+        "lions",
+        "oliver",
+        "devastated",
+        "puma",
+        "cottage",
+        "piles",
+        "permission",
+        "council"
+      ],
+      "finance": [
+        "stock",
+        "company",
+        "stocks",
+        "investors",
+        "billion",
+        "market",
+        "earnings",
+        "shares",
+        "year",
+        "growth"
+      ],
+      "foodanddrink": [
+        "food",
+        "recipe",
+        "restaurant",
+        "chicken",
+        "cream",
+        "can",
+        "will",
+        "menu",
+        "cheese",
+        "new"
+      ],
+      "health": [
+        "health",
+        "can",
+        "body",
+        "disease",
+        "weight",
+        "people",
+        "re",
+        "said",
+        "says",
+        "diet"
+      ],
+      "kids": [
+        "world",
+        "can",
+        "first",
+        "one",
+        "will",
+        "people",
+        "around",
+        "like",
+        "also",
+        "years"
+      ],
+      "lifestyle": [
+        "can",
+        "re",
+        "one",
+        "like",
+        "just",
+        "time",
+        "people",
+        "said",
+        "don",
+        "get"
+      ],
+      "movies": [
+        "film",
+        "movie",
+        "actor",
+        "star",
+        "films",
+        "also",
+        "said",
+        "movies",
+        "new",
+        "story"
+      ],
+      "music": [
+        "music",
+        "singer",
+        "song",
+        "album",
+        "video",
+        "june",
+        "band",
+        "said",
+        "instagram",
+        "love"
+      ],
+      "news": [
+        "said",
+        "police",
+        "trump",
+        "news",
+        "according",
+        "will",
+        "state",
+        "year",
+        "president",
+        "department"
+      ],
+      "sports": [
+        "season",
+        "game",
+        "team",
+        "player",
+        "players",
+        "will",
+        "first",
+        "year",
+        "last",
+        "league"
+      ],
+      "travel": [
+        "said",
+        "will",
+        "city",
+        "park",
+        "can",
+        "one",
+        "new",
+        "people",
+        "travel",
+        "hotel"
+      ],
+      "tv": [
+        "show",
+        "season",
+        "series",
+        "said",
+        "news",
+        "episode",
+        "like",
+        "told",
+        "time",
+        "instagram"
+      ],
+      "video": [
+        "trump",
+        "president",
+        "democratic",
+        "donald",
+        "reports",
+        "cbsn",
+        "presidential",
+        "discuss",
+        "new",
+        "cnn"
+      ],
+      "weather": [
+        "weather",
+        "fire",
+        "said",
+        "rain",
+        "storms",
+        "area",
+        "county",
+        "water",
+        "flooding",
+        "will"
+      ]
+    }
+  },
+  "ner": {
+    "entities_per_article": {
+      "mean": 0.82,
+      "median": 1.0,
+      "max": 6,
+      "articles_with_none": 42522
+    },
+    "entity_type_counts": {
+      "CARDINAL": 13470,
+      "DATE": 24752,
+      "EVENT": 1093,
+      "FAC": 2432,
+      "GPE": 17400,
+      "LANGUAGE": 56,
+      "LAW": 254,
+      "LOC": 1833,
+      "MONEY": 2238,
+      "NORP": 3334,
+      "ORDINAL": 3836,
+      "ORG": 28254,
+      "PERCENT": 1043,
+      "PERSON": 26514,
+      "PRODUCT": 1186,
+      "QUANTITY": 1388,
+      "TIME": 3606,
+      "WORK_OF_ART": 1530
+    },
+    "entity_rich_examples": [
+      {
+        "headline": "Top Analyst Upgrades and Downgrades: AIG, Aqua America, CenterPoint, Ferrari, GameStop, Medtronic, Roku, Salesforce, Ube",
+        "n_entities": 6
+      },
+      {
+        "headline": "I paid $350 to eat at Noma, the 2nd best restaurant in the world, where guests feast on mold, potted plants, and a giant",
+        "n_entities": 6
+      },
+      {
+        "headline": "Revealed: The touching story of Clint Eastwood's secret daughter, 64, who was put up for adoption by her mother but who ",
+        "n_entities": 6
+      }
+    ]
+  },
+  "summarization": {
+    "body_words": {
+      "mean": 632.3,
+      "median": 438.0,
+      "p95": 1790.0
+    },
+    "headline_words": {
+      "mean": 10.5,
+      "median": 10.0,
+      "p95": 16.0
+    },
+    "compression_ratio": {
+      "mean": 0.0389,
+      "median": 0.024
+    }
+  },
+  "overall": {
+    "sampled_documents": 20000,
+    "vocabulary_size": 129042,
+    "vocabulary_size_min_df5": 49705,
+    "total_tokens": 7418779,
+    "top_unigrams": [
+      [
+        "said",
+        45267
+      ],
+      [
+        "will",
+        35010
+      ],
+      [
+        "can",
+        34771
+      ],
+      [
+        "one",
+        34593
+      ],
+      [
+        "year",
+        28529
+      ],
+      [
+        "new",
+        26390
+      ],
+      [
+        "also",
+        25107
+      ],
+      [
+        "get",
+        23728
+      ],
+      [
+        "like",
+        23248
+      ],
+      [
+        "just",
+        22924
+      ],
+      [
+        "first",
+        22162
+      ],
+      [
+        "time",
+        21847
+      ],
+      [
+        "two",
+        20988
+      ],
+      [
+        "re",
+        17996
+      ],
+      [
+        "people",
+        15924
+      ],
+      [
+        "last",
+        15489
+      ],
+      [
+        "now",
+        15065
+      ],
+      [
+        "years",
+        15062
+      ],
+      [
+        "make",
+        14595
+      ],
+      [
+        "back",
+        14393
+      ],
+      [
+        "day",
+        13294
+      ],
+      [
+        "state",
+        13134
+      ],
+      [
+        "even",
+        13064
+      ],
+      [
+        "may",
+        13030
+      ],
+      [
+        "best",
+        12848
+      ]
+    ],
+    "top_bigrams": [
+      [
+        "new york",
+        6189
+      ],
+      [
+        "get recipe",
+        5124
+      ],
+      [
+        "year old",
+        4572
+      ],
+      [
+        "last year",
+        3609
+      ],
+      [
+        "los angeles",
+        2984
+      ],
+      [
+        "twitter com",
+        2649
+      ],
+      [
+        "pic twitter",
+        2561
+      ],
+      [
+        "united states",
+        2535
+      ],
+      [
+        "high school",
+        2328
+      ],
+      [
+        "right now",
+        1801
+      ],
+      [
+        "first time",
+        1667
+      ],
+      [
+        "last season",
+        1585
+      ],
+      [
+        "article originally",
+        1576
+      ],
+      [
+        "world cup",
+        1539
+      ],
+      [
+        "originally appeared",
+        1531
+      ],
+      [
+        "make sure",
+        1503
+      ],
+      [
+        "last week",
+        1497
+      ],
+      [
+        "years ago",
+        1479
+      ],
+      [
+        "free agency",
+        1446
+      ],
+      [
+        "san francisco",
+        1394
+      ],
+      [
+        "two years",
+        1362
+      ],
+      [
+        "first round",
+        1357
+      ],
+      [
+        "can get",
+        1336
+      ],
+      [
+        "york city",
+        1308
+      ],
+      [
+        "long term",
+        1292
+      ]
+    ]
+  }
+}

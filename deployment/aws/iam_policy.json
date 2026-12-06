@@ -1,0 +1,22 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListOnlyTheModelPrefix",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::nlp-multitask",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": ["models/*"]
+        }
+      }
+    },
+    {
+      "Sid": "ReadModelArtifacts",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject"],
+      "Resource": "arn:aws:s3:::nlp-multitask/models/*"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+Task,Family,Model,Features,Metric,Score,Macro F1,Split,Weights,Status
+Classification,From-Scratch ML,BoW + Logistic Regression,BoW,accuracy,0.7433,0.6323,validation,yes,ready
+Classification,From-Scratch ML,TF-IDF + Logistic Regression,TF-IDF,accuracy,0.7848,0.6664,validation,yes,ready
+Classification,From-Scratch ML,BoW + Naive Bayes,BoW,accuracy,0.7321,0.6175,validation,yes,ready
+Classification,From-Scratch ML,Word2Vec + Logistic Regression,Word2Vec,-,-,-,-,NO,not trained
+Classification,From-Scratch DL,BiLSTM classifier,learned embeddings,-,-,-,-,yes,"weights present, metrics missing"
+Classification,Transformer,DistilBERT,wordpiece,accuracy,0.7661,0.6339,test,yes,ready
+NER,Rule-based,Regex + gazetteer,character patterns,-,-,-,-,n/a,not run
+NER,From-Scratch DL,BiLSTM tagger,learned embeddings,macro F1,0.7565,0.7565,test,NO,"ready, weights lost"
+NER,Transformer,BERT-base-cased,wordpiece,entity F1,0.7783,0.7783,test,NO,"ready, weights lost"
+Summarization,Extractive,TF-IDF / TextRank sentences,TF-IDF,ROUGE-1,0.1704,-,test,n/a,ready
+Summarization,From-Scratch DL,GRU seq2seq + attention,learned embeddings,ROUGE-1,0.0846,-,test,NO,"ready, weights lost"
+Summarization,Transformer,T5-small,sentencepiece,ROUGE-1,0.3312,-,validation,NO,"ready (from trainer_state), weights lost"
