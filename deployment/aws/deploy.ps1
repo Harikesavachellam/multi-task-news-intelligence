@@ -53,8 +53,10 @@ param(
 
     [string]   $KeyName          = '',
     [string]   $S3Prefix         = 'models',
+    # t3.micro, not t2.micro: t2.micro is not free-tier eligible on accounts
+    # using AWS's newer Free Tier plan. Same 1 GB of RAM, twice the vCPU.
     [ValidateSet('t2.micro', 't3.micro')]
-    [string]   $InstanceType     = 't2.micro',
+    [string]   $InstanceType     = 't3.micro',
     [ValidateSet('db.t3.micro', 'db.t4g.micro')]
     [string]   $DbInstanceClass  = 'db.t3.micro',
     [string]   $RepoUrl          = 'https://github.com/Harikesavachellam/multi-task-news-intelligence.git',
@@ -113,6 +115,14 @@ function Try-Aws {
     $out = & aws @CliArgs
     if ($LASTEXITCODE -ne 0) { return $null }
     return $out
+}
+
+# The AWS CLI returns text output as an array of lines; collapse it to one
+# trimmed string, and treat "no answer" as empty rather than $null.
+function Get-Text {
+    param($Value)
+    if ($null -eq $Value) { return '' }
+    return ($Value | Out-String).Trim()
 }
 
 # Windows PowerShell 5.1's "-Encoding utf8" writes a BOM, and the AWS CLI's
@@ -257,14 +267,42 @@ if (-not $SkipUpload) {
     Write-Ok ("artifacts: {0:N0} MB at {1}" -f ($artifactBytes / 1MB), $ArtifactDir)
 }
 
-# Free-tier instance type actually offered in this region?
+# Is the instance type offered in this region at all?
 $offered = Invoke-Aws ec2 describe-instance-type-offerings --region $Region `
     --filters "Name=instance-type,Values=$InstanceType" `
     --query 'InstanceTypeOfferings[0].InstanceType' --output text
 if (($offered | Out-String).Trim() -ne $InstanceType) {
     throw "$InstanceType is not offered in $Region. Pick another free-tier type or another region."
 }
-Write-Ok "$InstanceType is available in $Region"
+Write-Ok "$InstanceType is offered in $Region"
+
+# Being offered is not the same as being allowed. Accounts on AWS's newer
+# Free Tier plan can only launch free-tier-eligible types, and RunInstances
+# refuses anything else outright:
+#   "The specified instance type is not eligible for Free Tier."
+# That refusal arrives as a CREATE_FAILED fifteen minutes into the stack,
+# after RDS has already been built, so it is worth one API call up front.
+$eligibleText = Get-Text (Try-Aws ec2 describe-instance-types --region $Region `
+    --filters 'Name=free-tier-eligible,Values=true' `
+    --query 'InstanceTypes[].InstanceType' --output text)
+$eligible = @()
+if ($eligibleText) { $eligible = @($eligibleText -split '\s+' | Where-Object { $_ }) }
+
+if ($eligible -contains $InstanceType) {
+    Write-Ok "$InstanceType is free-tier eligible on this account"
+} elseif ($eligible.Count -gt 0) {
+    Write-Fail "$InstanceType is NOT free-tier eligible on this account."
+    Write-Host "    Eligible types in ${Region}: $($eligible -join ', ')"
+    $suggest = @($eligible | Where-Object { $_ -match '^t\d+i?\.micro$' })
+    if ($suggest.Count -gt 0) {
+        Write-Host "    Re-run with:  -InstanceType $($suggest[0])"
+    }
+    throw "Refusing to build a stack that RunInstances will reject."
+} else {
+    Write-Warn2 "Could not read the free-tier-eligible list; continuing with $InstanceType."
+    Write-Warn2 'On a paid account that is correct. On a restricted free-tier'
+    Write-Warn2 'account the instance will fail to launch.'
+}
 
 # Default VPC and its subnets. Nothing is created here.
 $vpcId = (Invoke-Aws ec2 describe-vpcs --region $Region `

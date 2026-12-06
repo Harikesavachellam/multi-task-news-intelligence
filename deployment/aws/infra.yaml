@@ -94,9 +94,17 @@ Parameters:
 
   InstanceType:
     Type: String
-    Default: t2.micro
+    Default: t3.micro
     AllowedValues: [t2.micro, t3.micro]
-    Description: Free tier only. 1 GB RAM -- see the swapfile in UserData.
+    Description: >-
+      Free tier only, and both have 1 GB RAM -- see the swapfile in
+      UserData. t3.micro is the default because t2.micro is NOT free-tier
+      eligible on accounts using AWS's newer Free Tier plan, where
+      RunInstances rejects it outright with "The specified instance type
+      is not eligible for Free Tier" -- and it does so at launch, after
+      RDS has already been built. t3.micro also has 2 vCPU against
+      t2.micro's 1, which matters for CPU transformer inference.
+      deploy.ps1 verifies eligibility before creating anything.
 
   RepoUrl:
     Type: String
