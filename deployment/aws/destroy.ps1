@@ -68,6 +68,14 @@ function Try-Aws {
 }
 function Get-Text { param($v) if ($null -eq $v) { return '' } return ($v | Out-String).Trim() }
 
+# Windows PowerShell 5.1's "-Encoding utf8" writes a BOM, which the AWS CLI's
+# JSON parser rejects outright. Anything handed to the CLI goes through here.
+function Write-Utf8NoBom {
+    param([string]$Path, [string]$Text)
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($Path, $Text, $utf8NoBom)
+}
+
 # --------------------------------------------------------------------------- #
 # 0. Discover what exists
 # --------------------------------------------------------------------------- #
@@ -220,7 +228,7 @@ if ($KeepBucket) {
                 Write-Warn2 "purging $($v.Objects.Count) object version(s)"
                 $tmp = Join-Path $env:TEMP ("ni-del-" + [guid]::NewGuid().ToString('N') + '.json')
                 try {
-                    ($v | ConvertTo-Json -Depth 5) | Set-Content $tmp -Encoding utf8
+                    Write-Utf8NoBom -Path $tmp -Text ($v | ConvertTo-Json -Depth 5)
                     Invoke-Aws s3api delete-objects --bucket $bucket --region $Region --delete "file://$tmp" | Out-Null
                 } finally { if (Test-Path $tmp) { Remove-Item $tmp -Force } }
             }
@@ -233,7 +241,7 @@ if ($KeepBucket) {
                 Write-Warn2 "purging $($m.Objects.Count) delete marker(s)"
                 $tmp = Join-Path $env:TEMP ("ni-mark-" + [guid]::NewGuid().ToString('N') + '.json')
                 try {
-                    ($m | ConvertTo-Json -Depth 5) | Set-Content $tmp -Encoding utf8
+                    Write-Utf8NoBom -Path $tmp -Text ($m | ConvertTo-Json -Depth 5)
                     Invoke-Aws s3api delete-objects --bucket $bucket --region $Region --delete "file://$tmp" | Out-Null
                 } finally { if (Test-Path $tmp) { Remove-Item $tmp -Force } }
             }

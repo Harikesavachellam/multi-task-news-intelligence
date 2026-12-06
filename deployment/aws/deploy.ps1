@@ -115,6 +115,17 @@ function Try-Aws {
     return $out
 }
 
+# Windows PowerShell 5.1's "-Encoding utf8" writes a BOM, and the AWS CLI's
+# JSON parser rejects a file that starts with one:
+#   Error parsing parameter '--parameters': Expected: '=', received: '<U+FEFF>'
+# Every file handed to another program, and every file read back as a plain
+# string, has to go through here.
+function Write-Utf8NoBom {
+    param([string]$Path, [string]$Text)
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($Path, $Text, $utf8NoBom)
+}
+
 function New-DbPassword {
     # 24 characters from [A-Za-z0-9_.-] -- the set infra.yaml allows, which
     # excludes everything that would break a SQLAlchemy URL or a sourced
@@ -358,10 +369,15 @@ Write-Host ("    upload            {0:N0} MB of model artifacts to S3" -f ($arti
 Write-Host '    init_db.py        create inference_log on the new RDS instance (over SSM)'
 Write-Host "    poll              http://<public ip>/ for up to $UrlTimeoutMinutes minutes"
 Write-Host ''
-Write-Host '  Cost: everything above is inside the 12-month free tier EXCEPT' -ForegroundColor Yellow
-Write-Host '  ~0.4 GB of S3 storage and the S3/RDS data transfer. Expect well' -ForegroundColor Yellow
-Write-Host '  under $1/month on a new account, roughly $25-30/month once the' -ForegroundColor Yellow
-Write-Host '  free tier expires. destroy.ps1 stops all of it.' -ForegroundColor Yellow
+Write-Host '  Cost, ap-south-1 list prices as of 2026-12:' -ForegroundColor Yellow
+Write-Host '    Inside the 12-month free tier, this is about $0.01/month -- the' -ForegroundColor Yellow
+Write-Host '    0.63 GB of artifacts in S3. Everything else is covered: 750 h of' -ForegroundColor Yellow
+Write-Host '    t2.micro, 750 h of single-AZ db.t3.micro + 20 GB, 30 GB of EBS.' -ForegroundColor Yellow
+Write-Host '    With the free tier gone or expired, about $32/month:' -ForegroundColor Yellow
+Write-Host '      RDS instance $18.98  EC2 $9.05  RDS storage $2.62  EBS $1.82' -ForegroundColor Yellow
+Write-Host '    The free tier is 12 months from account signup. If this account' -ForegroundColor Yellow
+Write-Host '    is older than that, the $32 figure is the one that applies.' -ForegroundColor Yellow
+Write-Host '    destroy.ps1 stops all of it; stopping EC2 alone does not.' -ForegroundColor Yellow
 Write-Host '--------------------------------------------------------------------' -ForegroundColor White
 
 Confirm-Or-Exit -Prompt "Proceed with the $verb above?"
@@ -400,7 +416,21 @@ try {
     $json = $params | ConvertTo-Json -Depth 4
     # ConvertTo-Json emits a bare object, not an array, for a single element.
     if ($params.Count -eq 1) { $json = "[$json]" }
-    Set-Content -Path $paramFile -Value $json -Encoding utf8
+    Write-Utf8NoBom -Path $paramFile -Text $json
+
+    # Prove the file is well-formed before the CLI sees it. When the CLI
+    # cannot parse --parameters it echoes the whole file back in its error
+    # message, password and all, into the console and any transcript. A
+    # local check keeps that from ever happening.
+    try {
+        $check = [System.IO.File]::ReadAllText($paramFile) | ConvertFrom-Json
+    } catch {
+        throw "Built an unparseable parameter file at $paramFile -- refusing to pass it to the AWS CLI."
+    }
+    if ($check.Count -ne $params.Count) {
+        throw "Parameter file round-tripped $($check.Count) entries, expected $($params.Count)."
+    }
+
     # Readable only by the current user: this file holds the password.
     $acl = Get-Acl $paramFile
     $acl.SetAccessRuleProtection($true, $false)
@@ -456,7 +486,9 @@ try {
 if ($generated) {
     if (-not (Test-Path $SecretDir)) { New-Item -ItemType Directory -Path $SecretDir | Out-Null }
     $pwFile = Join-Path $SecretDir "$StackName-db-password.txt"
-    Set-Content -Path $pwFile -Value $DbPassword -Encoding utf8
+    # No BOM: this is read back as the password itself, and a leading U+FEFF
+    # would silently become part of it.
+    Write-Utf8NoBom -Path $pwFile -Text $DbPassword
     Write-Warn2 "Generated database password saved to $pwFile"
     Write-Warn2 'That path is outside the repository. Nothing in git holds this value.'
 }
