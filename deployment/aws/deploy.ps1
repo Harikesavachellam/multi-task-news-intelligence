@@ -492,19 +492,61 @@ try {
 
     Write-Step "$verb stack (RDS alone takes 10-15 minutes)"
     if ($isUpdate) {
-        $res = & aws cloudformation update-stack `
+        # Updates go through a change set rather than update-stack.
+        #
+        # update-stack reports the benign "nothing to change" case by exiting
+        # non-zero with "No updates are to be performed." on STDERR, and
+        # Windows PowerShell 5.1 gives no safe way to read a native command's
+        # stderr -- 2>&1 turns every line into an ErrorRecord and flips $?.
+        # Testing the captured stdout means testing an empty string, so a
+        # re-run of an unchanged stack failed every time with an empty
+        # message. A change set answers the same question in a field instead
+        # of in prose, and it also lets the script print what it is about to
+        # change before it changes it.
+        $csName = "$StackName-" + (Get-Date -Format 'yyyyMMdd-HHmmss')
+        Invoke-Aws cloudformation create-change-set `
             --stack-name $StackName --region $Region `
+            --change-set-name $csName `
+            --change-set-type UPDATE `
             --template-body "file://$Template" `
             --parameters "file://$paramFile" `
-            --capabilities CAPABILITY_IAM
-        if ($LASTEXITCODE -ne 0) {
-            $txt = ($res | Out-String)
-            if ($txt -match 'No updates are to be performed') {
-                Write-Ok 'no stack changes needed'
+            --capabilities CAPABILITY_IAM | Out-Null
+
+        # Polled, not waited on: the waiter treats an empty change set as a
+        # terminal failure, which is the case this code exists to handle.
+        $cs = $null
+        $csDeadline = (Get-Date).AddMinutes(10)
+        while ((Get-Date) -lt $csDeadline) {
+            $csJson = Invoke-Aws cloudformation describe-change-set `
+                --stack-name $StackName --change-set-name $csName `
+                --region $Region --output json
+            $cs = (Get-Text $csJson) | ConvertFrom-Json
+            if ($cs.Status -notin @('CREATE_PENDING', 'CREATE_IN_PROGRESS')) { break }
+            Start-Sleep -Seconds 5
+        }
+
+        if ($null -eq $cs) { throw "Change set $csName never reached a terminal state." }
+
+        if ($cs.Status -eq 'FAILED') {
+            $reason = "$($cs.StatusReason)"
+            if ($reason -match "didn't contain changes|No updates are to be performed|not contain changes") {
+                Write-Ok 'no stack changes needed (template and parameters already match)'
+                Try-Aws cloudformation delete-change-set --stack-name $StackName `
+                    --change-set-name $csName --region $Region | Out-Null
             } else {
-                throw "update-stack failed: $txt"
+                throw "Change set failed: $reason"
             }
         } else {
+            Write-Host '    changes to apply:'
+            foreach ($ch in $cs.Changes) {
+                $rc = $ch.ResourceChange
+                $repl = 'no'
+                if ($rc.Replacement) { $repl = $rc.Replacement }
+                Write-Host ("      {0,-8} {1,-22} {2,-28} replace={3}" -f `
+                    $rc.Action, $rc.LogicalResourceId, $rc.ResourceType, $repl)
+            }
+            Invoke-Aws cloudformation execute-change-set --stack-name $StackName `
+                --change-set-name $csName --region $Region | Out-Null
             Write-Host '    waiting for stack-update-complete ...'
             & aws cloudformation wait stack-update-complete --stack-name $StackName --region $Region
             if ($LASTEXITCODE -ne 0) { Show-StackFailures -Name $StackName -InRegion $Region; throw 'Stack update failed.' }
