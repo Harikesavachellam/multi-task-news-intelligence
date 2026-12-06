@@ -23,10 +23,11 @@ set -euo pipefail
 APP_USER="${APP_USER:-ubuntu}"
 APP_HOME="/home/${APP_USER}/news-intelligence"
 VENV="${APP_HOME}/.venv"
-# Ubuntu 22.04 ships 3.10 as python3 and carries python3.11 in universe;
-# 24.04 ships 3.12 and has no python3.11 package at all. Ask the archive
-# rather than assuming -- see the fallback below.
-PYTHON_VERSION="${PYTHON_VERSION:-python3.11}"
+# Deliberately empty: the interpreter is chosen below by testing the
+# candidates in order, newest first, because a version number alone says
+# nothing about whether the build is usable. Set this to force one,
+# e.g. PYTHON_VERSION=python3.12, and it is tried before the rest.
+PYTHON_VERSION="${PYTHON_VERSION:-}"
 
 log() { printf '\n==> %s\n' "$1"; }
 
@@ -39,21 +40,64 @@ log "System packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
 
-# A hardcoded minor version is a stack that breaks on the next Ubuntu
-# release. Fall back to the distro python3, which is 3.10 or newer on
-# every release this app supports.
-if ! apt-cache show "${PYTHON_VERSION}" >/dev/null 2>&1; then
-  echo "${PYTHON_VERSION} is not in this release's archive; using python3."
-  PYTHON_VERSION="python3"
-fi
-echo "Using ${PYTHON_VERSION}"
-
 apt-get install -y --no-install-recommends \
-  "${PYTHON_VERSION}" "${PYTHON_VERSION}-venv" "${PYTHON_VERSION}-dev" \
   build-essential git curl nginx \
   libpq-dev          # psycopg2 needs the PostgreSQL client headers
 
+# Pick the interpreter by testing it, not by trusting its name.
+#
+# Ubuntu 22.04 carries python3.11 as 3.11.0~rc1 -- an actual release
+# candidate from 2022, releaselevel="candidate". It lacks
+# sys.get_int_max_str_digits, which arrived in the 3.11.0 security release,
+# and torch._dynamo imports that unconditionally.
+#
+# The failure surfaces a long way from its cause: torch itself imports
+# fine and both BiLSTM models work, but transformers.masking_utils pulls
+# in _dynamo, so every Hugging Face model dies with "Could not import
+# module 'DistilBertForSequenceClassification'" and nothing in the message
+# mentions Python at all.
+#
+# Checking that the package exists is not enough, because it does exist.
+py_usable() {
+  command -v "$1" >/dev/null 2>&1 || return 1
+  "$1" -c 'import sys; sys.exit(0 if (sys.version_info >= (3, 10) and sys.version_info.releaselevel == "final" and hasattr(sys, "get_int_max_str_digits")) else 1)' >/dev/null 2>&1
+}
+
+PY_BIN=""
+for candidate in "${PYTHON_VERSION}" python3.12 python3.11 python3; do
+  [[ -n "${candidate}" ]] || continue
+  if command -v "${candidate}" >/dev/null 2>&1; then
+    apt-get install -y --no-install-recommends \
+      "${candidate}-venv" "${candidate}-dev" >/dev/null 2>&1 || true
+  else
+    apt-cache show "${candidate}" >/dev/null 2>&1 || continue
+    apt-get install -y --no-install-recommends \
+      "${candidate}" "${candidate}-venv" "${candidate}-dev" || continue
+  fi
+  if py_usable "${candidate}"; then
+    PY_BIN="${candidate}"
+    break
+  fi
+  echo "Skipping ${candidate}: not a usable final release"
+done
+
+if [[ -z "${PY_BIN}" ]]; then
+  echo "No usable Python found. Need a final release of 3.10 or newer." >&2
+  exit 1
+fi
+PYTHON_VERSION="${PY_BIN}"
+echo "Using ${PYTHON_VERSION}"
+"${PYTHON_VERSION}" -c 'import sys; print("  ->", sys.version.split()[0], sys.version_info.releaselevel)'
+
 log "Virtual environment at ${VENV}"
+# Rebuild rather than reuse when the existing venv was built on an
+# interpreter that does not pass py_usable. Without this, re-running the
+# script after fixing the interpreter choice changes nothing and the
+# broken venv survives.
+if [[ -d "${VENV}" ]] && ! py_usable "${VENV}/bin/python"; then
+  echo "Existing venv uses an unusable interpreter; rebuilding it."
+  rm -rf "${VENV}"
+fi
 if [[ ! -d "${VENV}" ]]; then
   sudo -u "${APP_USER}" "${PYTHON_VERSION}" -m venv "${VENV}"
 fi
