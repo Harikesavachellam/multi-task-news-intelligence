@@ -8,17 +8,25 @@
 #
 # Idempotent: safe to re-run after a failure or a code update.
 #
-# Instance sizing. t3.medium (2 vCPU / 4 GB) is the realistic floor. The
-# BiLSTM classifier alone holds a 223,470 x 128 embedding table, and
-# DistilBERT adds roughly 250 MB resident; a t3.micro's 1 GB is exhausted
-# before the first request is served.
+# Instance sizing. t3.medium (2 vCPU / 4 GB) is the comfortable size. On a
+# free-tier t2.micro (1 vCPU / 1 GB) this script still completes, but only
+# with a swapfile already in place -- deployment/aws/infra.yaml creates a
+# 4 GB one as the first thing its UserData does, before this script runs.
+# Without it pip is OOM-killed while resolving the torch wheel, long before
+# any model is loaded. The BiLSTM classifier holds a 223,470 x 128 embedding
+# table and DistilBERT adds roughly 250 MB resident, so on 1 GB expect the
+# large models to run out of swap and be slow -- or refuse to load, which
+# registry.availability() reports to the UI rather than crashing on.
 
 set -euo pipefail
 
 APP_USER="${APP_USER:-ubuntu}"
 APP_HOME="/home/${APP_USER}/news-intelligence"
 VENV="${APP_HOME}/.venv"
-PYTHON_VERSION="python3.11"
+# Ubuntu 22.04 ships 3.10 as python3 and carries python3.11 in universe;
+# 24.04 ships 3.12 and has no python3.11 package at all. Ask the archive
+# rather than assuming -- see the fallback below.
+PYTHON_VERSION="${PYTHON_VERSION:-python3.11}"
 
 log() { printf '\n==> %s\n' "$1"; }
 
@@ -30,6 +38,16 @@ fi
 log "System packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
+
+# A hardcoded minor version is a stack that breaks on the next Ubuntu
+# release. Fall back to the distro python3, which is 3.10 or newer on
+# every release this app supports.
+if ! apt-cache show "${PYTHON_VERSION}" >/dev/null 2>&1; then
+  echo "${PYTHON_VERSION} is not in this release's archive; using python3."
+  PYTHON_VERSION="python3"
+fi
+echo "Using ${PYTHON_VERSION}"
+
 apt-get install -y --no-install-recommends \
   "${PYTHON_VERSION}" "${PYTHON_VERSION}-venv" "${PYTHON_VERSION}-dev" \
   build-essential git curl nginx \
@@ -45,11 +63,11 @@ log "PyTorch (CPU build)"
 # The default torch wheel pulls roughly 2 GB of CUDA libraries that are
 # useless without a GPU and will fill an 8 GB root volume. Install the CPU
 # wheel first so the requirements file resolves against it.
-sudo -u "${APP_USER}" "${VENV}/bin/pip" install \
+sudo -u "${APP_USER}" "${VENV}/bin/pip" install --no-cache-dir \
   torch --index-url https://download.pytorch.org/whl/cpu
 
 log "Application dependencies"
-sudo -u "${APP_USER}" "${VENV}/bin/pip" install \
+sudo -u "${APP_USER}" "${VENV}/bin/pip" install --no-cache-dir \
   -r "${APP_HOME}/news-intelligence-app/requirements.txt"
 
 log "Environment file"

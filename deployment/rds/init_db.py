@@ -1,9 +1,21 @@
 """Create and verify the RDS inference-logging table (spec section 7.1).
 
-Run once after the RDS instance is up, from the EC2 box:
+Run once after the RDS instance is up, from the EC2 box -- the database is
+not publicly accessible, so this cannot be run from a laptop:
 
-    export DATABASE_URL='postgresql+psycopg2://USER:PASS@HOST:5432/newsintel'
+    set -a; . /etc/news-intelligence.env; set +a
     python deployment/rds/init_db.py --check
+
+Or explicitly:
+
+    export DB_URL='postgresql+psycopg2://USER:PASS@HOST:5432/newsintel'
+    python deployment/rds/init_db.py --check
+
+The variable is DB_URL, not DATABASE_URL. That is what
+news-intelligence-app/src/db.py reads, and it is the whole point of the
+is_remote() check below: with the wrong name set, db.py silently resolves to
+its local SQLite file and the app logs nothing to RDS while looking
+perfectly healthy.
 
 It reuses the application's own table definition rather than re-declaring
 the columns. A second definition here would be a second source of truth,
@@ -31,11 +43,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="also run a test insert and read it back")
     args = parser.parse_args(argv)
 
-    url = os.getenv("DATABASE_URL")
+    url = os.getenv("DB_URL")
     if not url:
         print(
-            "DATABASE_URL is not set. Example:\n"
-            "  export DATABASE_URL="
+            "DB_URL is not set. Example:\n"
+            "  export DB_URL="
             "'postgresql+psycopg2://user:pass@host:5432/newsintel'",
             file=sys.stderr,
         )
@@ -53,9 +65,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if not db.is_remote():
         print(
-            "The app resolved to its SQLite fallback, not RDS. DATABASE_URL "
-            "was set but src/db.py did not pick it up -- check the variable "
-            "is exported in the same shell.",
+            "The app resolved to its SQLite fallback, not RDS. DB_URL was "
+            "set in this process but src/db.py did not pick it up -- it "
+            "reads the variable at import time, so check it is exported "
+            "(not just assigned) in the same shell.",
             file=sys.stderr,
         )
         return 1

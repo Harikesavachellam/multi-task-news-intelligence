@@ -1,0 +1,442 @@
+AWSTemplateFormatVersion: "2010-09-09"
+
+Description: >-
+  Multi-Task News Intelligence System -- free-tier AWS deployment (spec 7).
+  S3 for model artifacts, RDS PostgreSQL for inference logging, one t2.micro
+  EC2 instance running Streamlit behind nginx. Default VPC only: no VPC, no
+  NAT gateway, no load balancer, no container service -- every one of those
+  costs money from the first hour.
+
+  No cost guard is in this template, for two separate reasons. AWS publishes
+  the AWS/Billing namespace only in us-east-1, so a CloudWatch billing alarm
+  created in ap-south-1 would sit in INSUFFICIENT_DATA forever and never
+  fire. And AWS::Budgets::Budget, which is region-independent in principle,
+  is simply not a registered resource type in about twenty regions, so
+  including it here would make this template undeployable in them.
+
+  Both therefore live in billing-alarm.yaml, which deploy.ps1 deploys as a
+  second stack in us-east-1: an SNS topic with a $5 CloudWatch alarm, and an
+  AWS Budgets alert beside it that needs no account-level preference
+  enabled. destroy.ps1 deletes that stack too.
+
+# --------------------------------------------------------------------------- #
+# Parameters
+# --------------------------------------------------------------------------- #
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: {default: "Access"}
+        Parameters: [SSHLocation, KeyName, EnableSSMAccess]
+      - Label: {default: "Database"}
+        Parameters: [DBPassword, DBUsername, DBName, DBInstanceClass]
+      - Label: {default: "Application source"}
+        Parameters: [RepoUrl, RepoBranch, S3Prefix, InstanceType]
+      - Label: {default: "Network (default VPC -- filled in by deploy.ps1)"}
+        Parameters: [VpcId, SubnetIds, LatestAmiId]
+
+Parameters:
+
+  SSHLocation:
+    Type: String
+    Description: >-
+      Your public IP as a CIDR, e.g. 203.0.113.4/32. Port 22 is opened to
+      this and nothing else. Port 8501 is never opened.
+    AllowedPattern: '^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$'
+    ConstraintDescription: Must be a CIDR block such as 203.0.113.4/32.
+
+  KeyName:
+    Type: String
+    Default: ""
+    Description: >-
+      Optional EC2 key pair name for SSH. Leave empty to deploy without
+      SSH; with EnableSSMAccess=yes you still get a shell through
+      Systems Manager, which needs no key material.
+
+  EnableSSMAccess:
+    Type: String
+    Default: "yes"
+    AllowedValues: ["yes", "no"]
+    Description: >-
+      Attach AmazonSSMManagedInstanceCore to the instance role. Free, and
+      the only way deploy.ps1 can run deployment/rds/init_db.py against a
+      database that is deliberately not publicly accessible. Set to "no"
+      for the strictly S3-read-only role, and the bootstrap will create the
+      table itself instead.
+
+  DBPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 12
+    MaxLength: 41
+    AllowedPattern: '^[A-Za-z0-9_.-]+$'
+    ConstraintDescription: >-
+      12-41 characters, letters, digits, underscore, dot or hyphen only.
+      The character set is restricted on purpose: this password is embedded
+      in a SQLAlchemy URL and sourced by a shell script, and /, @, ", space,
+      $ and quotes break one or the other.
+    Description: Master password for the RDS instance. Never echoed, never in git.
+
+  DBUsername:
+    Type: String
+    Default: appuser
+    AllowedPattern: '^[a-z][a-z0-9_]{2,30}$'
+
+  DBName:
+    Type: String
+    Default: newsintel
+    AllowedPattern: '^[a-z][a-z0-9_]{2,30}$'
+
+  DBInstanceClass:
+    Type: String
+    Default: db.t3.micro
+    AllowedValues: [db.t3.micro, db.t4g.micro]
+    Description: Free tier covers 750 h/month of a single-AZ db.t3/t4g.micro.
+
+  InstanceType:
+    Type: String
+    Default: t2.micro
+    AllowedValues: [t2.micro, t3.micro]
+    Description: Free tier only. 1 GB RAM -- see the swapfile in UserData.
+
+  RepoUrl:
+    Type: String
+    Default: https://github.com/Harikesavachellam/multi-task-news-intelligence.git
+
+  RepoBranch:
+    Type: String
+    Default: main
+
+  S3Prefix:
+    Type: String
+    Default: models
+    AllowedPattern: '^[A-Za-z0-9!_.*''()/-]+$'
+    Description: >-
+      Key prefix inside the bucket. Written to the instance as S3_PREFIX,
+      which is what news-intelligence-app/src/paths.py reads, and used to
+      scope the IAM policy. Must match the --prefix given to
+      upload_models_to_s3.py.
+
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: The default VPC. deploy.ps1 discovers it; nothing new is created.
+
+  SubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: >-
+      Default subnets. RDS needs at least two availability zones even for a
+      single-AZ instance; the EC2 instance goes in the first one.
+
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/22.04/stable/current/amd64/hvm/ebs-gp2/ami-id
+    Description: >-
+      Canonical's public SSM parameter. Resolved at deploy time so no AMI
+      ID is ever hardcoded and the stack does not rot when the image is
+      refreshed.
+
+Conditions:
+  HasKeyName: !Not [!Equals [!Ref KeyName, ""]]
+  UseSSM:     !Equals [!Ref EnableSSMAccess, "yes"]
+
+# --------------------------------------------------------------------------- #
+# Resources
+# --------------------------------------------------------------------------- #
+Resources:
+
+  # ------------------------------------------------------------------ S3 ---
+  # Versioning is deliberately absent, not disabled: every version of a
+  # 350 MB checkpoint is billed, and nothing here needs history. Leaving
+  # the property out is also what lets destroy.ps1 empty the bucket with a
+  # single delete pass instead of walking version markers.
+  ModelBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      BucketName: !Sub "${AWS::StackName}-models-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+
+  # ----------------------------------------------------------------- IAM ---
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      # deployment/aws/trust_policy.json, inline.
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        !If
+          - UseSSM
+          - [arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore]
+          - !Ref AWS::NoValue
+      Policies:
+        # deployment/aws/iam_policy.json, with the bucket and prefix
+        # substituted instead of hardcoded. Read-only, and scoped to this
+        # bucket and this prefix -- not s3:* , not Resource "*".
+        - PolicyName: read-model-artifacts
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ListOnlyTheModelPrefix
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt ModelBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix:
+                      - !Sub "${S3Prefix}/*"
+                      - !Ref S3Prefix
+              - Sid: ReadModelArtifacts
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "${ModelBucket.Arn}/${S3Prefix}/*"
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  # ------------------------------------------------- security groups ---
+  AppSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Streamlit app host -- HTTP from anywhere, SSH from one address
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - Description: nginx
+          IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+        - Description: SSH from the operator only
+          IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: !Ref SSHLocation
+      # No rule for 8501. Streamlit binds 127.0.0.1 and nginx proxies it;
+      # opening 8501 would bypass the proxy, its timeouts and its body cap.
+      SecurityGroupEgress:
+        - Description: apt, PyPI, S3, SSM and the RDS endpoint
+          IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - {Key: Name, Value: !Sub "${AWS::StackName}-app"}
+
+  DBSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: RDS PostgreSQL -- reachable only from the app instance
+      VpcId: !Ref VpcId
+      Tags:
+        - {Key: Name, Value: !Sub "${AWS::StackName}-db"}
+
+  # A separate resource, not an inline ingress rule: referencing
+  # AppSecurityGroup from inside DBSecurityGroup and the database endpoint
+  # from inside the instance would be a circular dependency.
+  DBIngressFromApp:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      Description: PostgreSQL from the application security group only
+      GroupId: !GetAtt DBSecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+      SourceSecurityGroupId: !GetAtt AppSecurityGroup.GroupId
+
+  # ----------------------------------------------------------------- RDS ---
+  DBSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Default VPC subnets
+      SubnetIds: !Ref SubnetIds
+
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Engine: postgres
+      DBInstanceClass: !Ref DBInstanceClass
+      DBInstanceIdentifier: !Sub "${AWS::StackName}-db"
+      DBName: !Ref DBName
+      MasterUsername: !Ref DBUsername
+      MasterUserPassword: !Ref DBPassword
+      AllocatedStorage: "20"
+      StorageType: gp2
+      StorageEncrypted: true
+      MultiAZ: false
+      PubliclyAccessible: false
+      DBSubnetGroupName: !Ref DBSubnetGroup
+      VPCSecurityGroups: [!GetAtt DBSecurityGroup.GroupId]
+      # Zero retention: no automated backups, so nothing survives the stack
+      # and nothing accrues snapshot storage. DeletionProtection off and
+      # no final snapshot, so destroy.ps1 actually completes.
+      BackupRetentionPeriod: 0
+      DeletionProtection: false
+      DeleteAutomatedBackups: true
+      CopyTagsToSnapshot: false
+      AutoMinorVersionUpgrade: true
+      Tags:
+        - {Key: Name, Value: !Sub "${AWS::StackName}-db"}
+
+  # ----------------------------------------------------------------- EC2 ---
+  AppInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref InstanceProfile
+      KeyName: !If [HasKeyName, !Ref KeyName, !Ref "AWS::NoValue"]
+      # NetworkInterfaces rather than SubnetId, so the public IP is
+      # explicit rather than inherited from the subnet's default.
+      NetworkInterfaces:
+        - DeviceIndex: 0
+          AssociatePublicIpAddress: true
+          DeleteOnTermination: true
+          SubnetId: !Select [0, !Ref SubnetIds]
+          GroupSet: [!GetAtt AppSecurityGroup.GroupId]
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeSize: 20
+            VolumeType: gp3
+            # Without this the volume outlives the stack and keeps billing.
+            DeleteOnTermination: true
+            Encrypted: true
+      MetadataOptions:
+        HttpTokens: required
+        HttpEndpoint: enabled
+      Tags:
+        - {Key: Name, Value: !Sub "${AWS::StackName}-app"}
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          # Bootstrap for the News Intelligence app. Everything is logged to
+          # /var/log/news-intelligence-bootstrap.log; deploy.ps1 tails it
+          # through SSM while it waits.
+          exec > >(tee -a /var/log/news-intelligence-bootstrap.log) 2>&1
+          echo "=== bootstrap started $(date -u) ==="
+
+          # --- 1. SWAP, BEFORE ANYTHING ELSE ---------------------------
+          # 1 GB of RAM cannot import torch, let alone hold a 350 MB
+          # BiLSTM checkpoint. pip itself will be OOM-killed resolving the
+          # torch wheel without this. Nothing below may run first.
+          if ! swapon --show=NAME --noheadings | grep -q '/swapfile'; then
+            fallocate -l 4G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=4096
+            chmod 600 /swapfile
+            mkswap /swapfile
+            swapon /swapfile
+            grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+          fi
+          printf 'vm.swappiness=80\nvm.vfs_cache_pressure=50\n' > /etc/sysctl.d/99-news-intelligence.conf
+          sysctl --system >/dev/null
+          echo "--- memory after swap ---"; free -h
+
+          # --- 2. git ---------------------------------------------------
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -y
+          apt-get install -y --no-install-recommends git ca-certificates curl
+
+          # --- 3. environment file, before setup_ec2.sh ----------------
+          # setup_ec2.sh leaves an existing /etc/news-intelligence.env
+          # untouched, so writing it here is what replaces the manual
+          # "sudo nano" step. Variable names are the ones the app reads:
+          # DB_URL (src/db.py -- NOT DATABASE_URL), S3_BUCKET, S3_PREFIX
+          # and AWS_REGION (src/paths.py).
+          APP_HOME=/home/ubuntu/news-intelligence
+          umask 077
+          cat > /etc/news-intelligence.env <<ENVEOF
+          DB_URL=postgresql+psycopg2://${DBUsername}:${DBPassword}@${Database.Endpoint.Address}:${Database.Endpoint.Port}/${DBName}
+          S3_BUCKET=${ModelBucket}
+          S3_PREFIX=${S3Prefix}
+          AWS_REGION=${AWS::Region}
+          AWS_DEFAULT_REGION=${AWS::Region}
+          # The systemd unit sets ProtectHome=read-only, so every library
+          # that wants a cache gets pointed inside the app tree instead.
+          HF_HOME=$APP_HOME/.cache/huggingface
+          XDG_CACHE_HOME=$APP_HOME/.cache
+          MPLCONFIGDIR=$APP_HOME/.cache/matplotlib
+          # One torch thread. Two vCPU-seconds of thread thrash on a
+          # t2.micro costs more than it buys and inflates peak RSS.
+          OMP_NUM_THREADS=1
+          TOKENIZERS_PARALLELISM=false
+          APP_USER=analyst
+          ENVEOF
+          chmod 600 /etc/news-intelligence.env
+          chown root:root /etc/news-intelligence.env
+          umask 022
+
+          # --- 4. clone (idempotent) -----------------------------------
+          if [ -d "$APP_HOME/.git" ]; then
+            sudo -u ubuntu git -C "$APP_HOME" fetch --depth 1 origin ${RepoBranch}
+            sudo -u ubuntu git -C "$APP_HOME" reset --hard FETCH_HEAD
+          else
+            sudo -u ubuntu git clone --depth 1 --branch ${RepoBranch} ${RepoUrl} "$APP_HOME"
+          fi
+          install -d -o ubuntu -g ubuntu "$APP_HOME/.cache" /home/ubuntu/.streamlit
+
+          # --- 5. provision --------------------------------------------
+          bash "$APP_HOME/deployment/aws/setup_ec2.sh"
+
+          # --- 6. create the inference_log table -----------------------
+          # Done here as well as from deploy.ps1, so the table exists even
+          # when the instance role has no SSM access.
+          set -a; . /etc/news-intelligence.env; set +a
+          "$APP_HOME/.venv/bin/python" "$APP_HOME/deployment/rds/init_db.py" --check \
+            || echo "WARNING: init_db.py failed -- check DB_URL and the RDS security group"
+
+          # --- 7. start ------------------------------------------------
+          systemctl restart news-intelligence
+          systemctl --no-pager status news-intelligence || true
+          echo "--- memory with the app running ---"; free -h
+          date -u > /var/lib/news-intelligence-bootstrap.done
+          echo "=== bootstrap finished $(date -u) ==="
+
+# --------------------------------------------------------------------------- #
+# Outputs
+# --------------------------------------------------------------------------- #
+Outputs:
+
+  PublicURL:
+    Description: The application. Takes 15-25 minutes after CREATE_COMPLETE to answer.
+    Value: !Sub "http://${AppInstance.PublicIp}"
+
+  InstanceId:
+    Description: EC2 instance ID
+    Value: !Ref AppInstance
+
+  RDSEndpoint:
+    Description: RDS endpoint, reachable only from the app security group
+    Value: !Sub "${Database.Endpoint.Address}:${Database.Endpoint.Port}"
+
+  BucketName:
+    Description: Model artifact bucket -- must be emptied before the stack is deleted
+    Value: !Ref ModelBucket
+
+  S3Destination:
+    Description: What to pass to upload_models_to_s3.py
+    Value: !Sub "--bucket ${ModelBucket} --prefix ${S3Prefix}"
+
+  AppSecurityGroupId:
+    Value: !GetAtt AppSecurityGroup.GroupId
+
+  DBSecurityGroupId:
+    Value: !GetAtt DBSecurityGroup.GroupId
+
+  BootstrapLog:
+    Description: Where to look when the URL does not answer
+    Value: /var/log/news-intelligence-bootstrap.log

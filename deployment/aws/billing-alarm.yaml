@@ -1,0 +1,137 @@
+AWSTemplateFormatVersion: "2010-09-09"
+
+Description: >-
+  Cost guards for the News Intelligence deployment: an SNS topic with a $5
+  CloudWatch billing alarm, plus an AWS Budgets alert. Deploy in us-east-1.
+
+# WHY THIS IS A SEPARATE STACK, AND WHY IT IS PINNED TO us-east-1
+#
+# 1. AWS publishes the AWS/Billing namespace -- the EstimatedCharges metric
+#    this alarm watches -- only in us-east-1. An otherwise identical alarm
+#    created in ap-south-1 stays in INSUFFICIENT_DATA forever and never
+#    fires, which is worse than having no alarm, because it looks like
+#    protection.
+#
+# 2. AWS::Budgets::Budget is not a registered resource type in roughly
+#    twenty regions, so putting it in the application template would make
+#    that template undeployable in them.
+#
+# deploy.ps1 deploys this stack in us-east-1 whatever region the app itself
+# runs in, and destroy.ps1 deletes it.
+#
+# One account-level prerequisite that no template can set: Billing console
+# -> Billing preferences -> "Receive CloudWatch billing alerts" must be
+# enabled, by the account root user, before EstimatedCharges is published at
+# all, and the first datapoint can take up to 24 hours to appear. The
+# Budgets alert below has no such prerequisite, which is why both exist --
+# a cost guard you have to remember to switch on is not a cost guard.
+
+Parameters:
+
+  AlarmEmail:
+    Type: String
+    AllowedPattern: '^[^@\s]+@[^@\s]+\.[^@\s]+$'
+    Description: >-
+      Amazon SNS sends a subscription confirmation here. Until you click
+      the link in it the subscription is PendingConfirmation and the alarm
+      has nowhere to publish.
+
+  ThresholdUsd:
+    Type: Number
+    Default: 5
+    MinValue: 1
+
+Resources:
+
+  BillingTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "${AWS::StackName}-billing"
+      DisplayName: AWS cost alert
+
+  BillingSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref BillingTopic
+      Protocol: email
+      Endpoint: !Ref AlarmEmail
+
+  BillingAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-estimated-charges"
+      AlarmDescription: !Sub >-
+        Total estimated charges across the account have passed
+        $${ThresholdUsd}. Billing metrics are account-wide, not
+        per-stack, so this covers anything the deployment leaves behind.
+      Namespace: AWS/Billing
+      MetricName: EstimatedCharges
+      Dimensions:
+        - Name: Currency
+          Value: USD
+      # EstimatedCharges is published roughly every six hours, so a
+      # shorter period would evaluate against no data.
+      Period: 21600
+      EvaluationPeriods: 1
+      Statistic: Maximum
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: !Ref ThresholdUsd
+      # Before the first datapoint arrives -- or if billing alerts were
+      # never enabled -- do not pretend the account is over budget.
+      TreatMissingData: notBreaching
+      ActionsEnabled: true
+      AlarmActions: [!Ref BillingTopic]
+      OKActions: [!Ref BillingTopic]
+
+  # Region-independent and, unlike the alarm above, live from the moment it
+  # is created: no billing preference to enable, no six-hour metric period,
+  # no 24-hour wait for a first datapoint. It emails the address directly,
+  # so there is no subscription to confirm either.
+  CostBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub "${AWS::StackName}-monthly"
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref ThresholdUsd
+          Unit: USD
+      NotificationsWithSubscribers:
+        # Spent 80% of it already.
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref AlarmEmail
+        # On track to pass it by the end of the month -- this is the one
+        # that warns you while there is still time to act.
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref AlarmEmail
+
+Outputs:
+
+  TopicArn:
+    Value: !Ref BillingTopic
+
+  AlarmName:
+    Value: !Ref BillingAlarm
+
+  BudgetName:
+    Value: !Sub "${AWS::StackName}-monthly"
+
+  ConfirmationNote:
+    Description: What to do next
+    Value: >-
+      Check the inbox for "AWS Notification - Subscription Confirmation" and
+      click Confirm subscription. The AWS Budgets alert needs no
+      confirmation and is already active.

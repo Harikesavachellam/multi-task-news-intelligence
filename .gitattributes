@@ -22,6 +22,10 @@
 *.yml           text eol=lf
 *.yaml          text eol=lf
 
+# PowerShell runs on Windows; CRLF is what a .ps1 is expected to have,
+# and a BOM-less LF script with a here-string can confuse older hosts.
+*.ps1           text eol=crlf
+
 # Binary: never touch these.
 *.png           binary
 *.jpg           binary

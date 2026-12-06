@@ -52,5 +52,15 @@ ProtectSystem=full
 ProtectHome=read-only
 ReadWritePaths=/home/ubuntu/news-intelligence
 
+# ProtectHome=read-only would otherwise make Streamlit's ~/.streamlit and
+# any library's ~/.cache unwritable, which shows up as a service that
+# starts and then dies on the first request rather than as a clear error.
+# HF_HOME, XDG_CACHE_HOME and MPLCONFIGDIR are redirected into the app
+# tree by /etc/news-intelligence.env; these two cover what still looks at
+# $HOME directly. The leading '-' means a missing path is not a startup
+# failure.
+ReadWritePaths=-/home/ubuntu/.streamlit
+ReadWritePaths=-/home/ubuntu/.cache
+
 [Install]
 WantedBy=multi-user.target
