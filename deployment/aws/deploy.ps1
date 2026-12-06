@@ -185,15 +185,29 @@ function Invoke-OnInstance {
         [int]   $TimeoutSec = 600,
         [switch]$AllowFailure
     )
+    # The payload goes through a file, not an argument. Windows PowerShell 5.1
+    # does not quote native-command arguments the way the receiving program
+    # expects, so inline JSON arrives at aws.exe with its double quotes
+    # stripped:
+    #   JSON received: {commands:[...]}
+    #   Invalid JSON: Expecting property name enclosed in double quotes
+    # file:// sidesteps the whole quoting layer. Same reason create-stack
+    # takes its parameters from a file.
     $payload = @{ commands = @($ShellCommand) } | ConvertTo-Json -Compress
-    $cmdId = Invoke-Aws ssm send-command `
-        --instance-ids $InstanceId `
-        --document-name 'AWS-RunShellScript' `
-        --comment 'news-intelligence deploy' `
-        --timeout-seconds $TimeoutSec `
-        --parameters $payload `
-        --region $Region `
-        --query 'Command.CommandId' --output text
+    $cmdFile = Join-Path $env:TEMP ("ni-ssm-" + [guid]::NewGuid().ToString('N') + '.json')
+    try {
+        Write-Utf8NoBom -Path $cmdFile -Text $payload
+        $cmdId = Invoke-Aws ssm send-command `
+            --instance-ids $InstanceId `
+            --document-name 'AWS-RunShellScript' `
+            --comment 'news-intelligence deploy' `
+            --timeout-seconds $TimeoutSec `
+            --parameters "file://$cmdFile" `
+            --region $Region `
+            --query 'Command.CommandId' --output text
+    } finally {
+        if (Test-Path $cmdFile) { Remove-Item $cmdFile -Force }
+    }
     $cmdId = ($cmdId | Out-String).Trim()
 
     $deadline = (Get-Date).AddSeconds($TimeoutSec + 60)
